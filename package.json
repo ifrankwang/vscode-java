@@ -355,6 +355,13 @@
             "scope": "window",
             "order": 30
           },
+          "java.jdt.ls.serverPath": {
+            "type": "string",
+            "default": "",
+            "markdownDescription": "Path to an alternative Java language server. When set to a directory, the server is looked up there (same as the `JDT_LS_PATH` environment variable). When set to an executable file, it will be launched directly using stdio transport (e.g., for `rust-jdt-ls`). If empty, the bundled Eclipse JDT LS is used.",
+            "scope": "machine-overridable",
+            "order": 35
+          },
           "java.configuration.workspaceCacheLimit": {
             "type": [
               "null",
@@ -2060,6 +2067,7 @@
     "watch": "webpack --mode development --watch",
     "pretest": "npm run compile",
     "test": "node ./out/test/runtest.js",
+    "test:rust": "node ./out/test/runtest-rust.js",
     "build-server": "node scripts/index.mjs build-server",
     "build": "node scripts/index.mjs build-or-download",
     "fast-build-server": "node scripts/index.mjs dev-server",
