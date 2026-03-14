@@ -40,6 +40,16 @@ const AUTO_CREATE_SHARED_ARCHIVE= '-XX:+AutoCreateSharedArchive';
 const SHARED_ARCHIVE_FILE_LOC= '-XX:SharedArchiveFile=';
 
 export function prepareExecutable(requirements: RequirementsData, workspacePath, context: ExtensionContext, isSyntaxServer: boolean): Executable {
+	const customServerPath = getJavaConfiguration().get<string>('jdt.ls.serverPath', '').trim();
+	if (customServerPath) {
+		const stat = fs.statSync(customServerPath, { throwIfNoEntry: false });
+		if (stat && stat.isFile()) {
+			// Custom executable (e.g., rust-jdt-ls binary) — launch it directly via stdio
+			return prepareCustomExecutable(customServerPath, workspacePath, isSyntaxServer);
+		}
+		// Custom directory — behaves like JDT_LS_PATH, fall through to eclipse startup
+	}
+
 	const executable: Executable = Object.create(null);
 	const options: ExecutableOptions = Object.create(null);
 	options.env = Object.assign({ syntaxserver: isSyntaxServer }, process.env, getVSCodeVariablesMap());
@@ -71,6 +81,29 @@ export function prepareExecutable(requirements: RequirementsData, workspacePath,
 			break;
 	}
 	logger.info(`Starting Java server with: ${executable.command} ${executable.args?.join(' ')}`);
+	return executable;
+}
+
+/**
+ * Prepares an {@link Executable} for a custom (non-JVM) language server binary such as rust-jdt-ls.
+ * The binary is launched with stdio transport and receives the workspace data directory via `--data`.
+ * In syntax-server mode the `--syntax-server` flag is passed so the server can apply the
+ * appropriate feature restrictions.
+ */
+export function prepareCustomExecutable(serverPath: string, workspacePath: string, isSyntaxServer: boolean): Executable {
+	const executable: Executable = Object.create(null);
+	const options: ExecutableOptions = Object.create(null);
+	options.env = Object.assign({ syntaxserver: isSyntaxServer }, process.env, getVSCodeVariablesMap());
+	executable.options = options;
+	executable.command = serverPath;
+	const args: string[] = [];
+	if (isSyntaxServer) {
+		args.push('--syntax-server');
+	}
+	args.push('--data', workspacePath);
+	executable.args = args;
+	executable.transport = TransportKind.stdio;
+	logger.info(`Starting custom Java server with: ${executable.command} ${executable.args?.join(' ')}`);
 	return executable;
 }
 export function awaitServerConnection(port): Thenable<StreamInfo> {
@@ -258,7 +291,10 @@ function prepareParams(requirements: RequirementsData, workspacePath, context: E
 		params.push('-noverify');
 	}
 
-	const serverHome: string = process.env.JDT_LS_PATH || path.resolve(__dirname, '../server');
+	const customServerPath = getJavaConfiguration().get<string>('jdt.ls.serverPath', '').trim();
+	const customServerStat = customServerPath ? fs.statSync(customServerPath, { throwIfNoEntry: false }) : undefined;
+	const customServerIsDir = customServerStat?.isDirectory() ?? false;
+	const serverHome: string = (customServerIsDir && customServerPath) || process.env.JDT_LS_PATH || path.resolve(__dirname, '../server');
 	const launchersFound: Array<string> = globSync('**/plugins/org.eclipse.equinox.launcher_*.jar', { cwd: serverHome });
 	if (launchersFound.length) {
 		params.push('-jar'); params.push(path.resolve(serverHome, launchersFound[0]));
@@ -274,7 +310,7 @@ function prepareParams(requirements: RequirementsData, workspacePath, context: E
 		configDir = isSyntaxServer ? 'config_ss_linux' : 'config_linux';
 	}
 	params.push('-configuration');
-	params.push(startedFromSources() || process.env.JDT_LS_PATH !== undefined ?
+	params.push(startedFromSources() || process.env.JDT_LS_PATH !== undefined || customServerIsDir ?
 		path.resolve(serverHome, configDir) : resolveConfiguration(context, configDir));
 	if (startedFromSources()) { // Dev Mode: keep the config.ini in the installation location
 		console.log(`Starting jdt.ls ${isSyntaxServer?'(syntax)' : '(standard)'} from vscode-java sources`);
